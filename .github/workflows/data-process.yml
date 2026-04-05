@@ -1,4 +1,4 @@
-name: 📊 데이터 처리
+name: 📊 데이터 처리 & 시각화
 
 on:
   workflow_dispatch:
@@ -8,9 +8,9 @@ on:
         required: true
         type: choice
         options:
+          - 데이터-분석
           - csv-변환
           - json-변환
-          - 데이터-분석
           - 파일-병합
       input_file:
         description: '처리할 파일 경로 (data/ 폴더 기준)'
@@ -38,34 +38,42 @@ jobs:
           python-version: '3.12'
 
       - name: 📦 패키지 설치
-        run: pip install pandas openpyxl
+        run: pip install pandas openpyxl matplotlib seaborn japanize-matplotlib
 
-      - name: 📊 데이터 처리
+      - name: 📊 데이터 처리 & 시각화
         run: |
-          echo "🚀 작업: ${{ github.event.inputs.task }}"
-          echo "📁 입력 파일: ${{ github.event.inputs.input_file }}"
-          echo "📤 출력 형식: ${{ github.event.inputs.output_format }}"
-
           python3 << 'PYTHON_SCRIPT'
           import pandas as pd
+          import matplotlib
+          matplotlib.use('Agg')
+          import matplotlib.pyplot as plt
+          import matplotlib.font_manager as fm
+          import seaborn as sns
           import json
           import os
+
+          # 한글 폰트 설정
+          plt.rcParams['font.family'] = 'DejaVu Sans'
+          plt.rcParams['axes.unicode_minus'] = False
+          sns.set_theme(style="whitegrid")
 
           task = "${{ github.event.inputs.task }}"
           input_file = "data/${{ github.event.inputs.input_file }}"
           output_format = "${{ github.event.inputs.output_format }}"
 
-          os.makedirs("output", exist_ok=True)
+          os.makedirs("output/charts", exist_ok=True)
 
+          # 샘플 데이터 생성 (파일 없을 때)
           if not os.path.exists(input_file):
-              print(f"⚠️ {input_file} 파일이 없습니다. 샘플 데이터를 생성합니다.")
+              print(f"⚠️ {input_file} 없음. 샘플 데이터 생성.")
               df = pd.DataFrame({
-                  "이름": ["홍길동", "김철수", "이영희"],
-                  "나이": [25, 30, 28],
-                  "도시": ["서울", "부산", "대구"]
+                  "Name": ["Hong", "Kim", "Lee", "Park", "Jung"],
+                  "Age": [25, 30, 28, 35, 27],
+                  "City": ["Seoul", "Busan", "Daegu", "Incheon", "Gwangju"],
+                  "Salary": [3500, 4200, 3800, 5000, 3600]
               })
+              os.makedirs(os.path.dirname(input_file), exist_ok=True)
               df.to_csv(input_file, index=False)
-              print(f"✅ 샘플 파일 생성: {input_file}")
 
           # 파일 읽기
           if input_file.endswith('.csv'):
@@ -77,15 +85,120 @@ jobs:
           else:
               df = pd.read_csv(input_file)
 
-          print(f"\n📋 데이터 미리보기:\n{df.head()}")
-          print(f"\n📐 크기: {df.shape[0]}행 x {df.shape[1]}열")
+          print(f"📋 데이터: {df.shape[0]}행 x {df.shape[1]}열")
+          print(f"\n{df.head(10)}")
 
-          if task == "데이터-분석":
-              print(f"\n📊 기본 통계:\n{df.describe()}")
-              print(f"\n🔍 데이터 타입:\n{df.dtypes}")
-              print(f"\n❓ 결측값:\n{df.isnull().sum()}")
+          # ===== 시각화 생성 =====
+          numeric_cols = df.select_dtypes(include='number').columns.tolist()
+          category_cols = df.select_dtypes(include='object').columns.tolist()
+          chart_count = 0
 
-          # 출력 저장
+          # 1. 데이터 요약 테이블
+          fig, ax = plt.subplots(figsize=(12, 4))
+          ax.axis('off')
+          summary_data = []
+          for col in df.columns:
+              dtype = str(df[col].dtype)
+              non_null = df[col].notna().sum()
+              unique = df[col].nunique()
+              sample = str(df[col].iloc[0]) if len(df) > 0 else ""
+              summary_data.append([col, dtype, str(non_null), str(unique), sample[:30]])
+          table = ax.table(
+              cellText=summary_data,
+              colLabels=["Column", "Type", "Non-Null", "Unique", "Sample"],
+              cellLoc='center', loc='center'
+          )
+          table.auto_set_font_size(False)
+          table.set_fontsize(10)
+          table.scale(1.2, 1.5)
+          ax.set_title("Data Summary", fontsize=14, fontweight='bold', pad=20)
+          plt.tight_layout()
+          plt.savefig("output/charts/01_summary.png", dpi=150, bbox_inches='tight')
+          plt.close()
+          chart_count += 1
+
+          # 2. 숫자 컬럼 히스토그램
+          if numeric_cols:
+              n = len(numeric_cols)
+              fig, axes = plt.subplots(1, min(n, 4), figsize=(5 * min(n, 4), 4))
+              if n == 1:
+                  axes = [axes]
+              for i, col in enumerate(numeric_cols[:4]):
+                  sns.histplot(df[col].dropna(), ax=axes[i], kde=True, color='steelblue')
+                  axes[i].set_title(f'{col}')
+                  axes[i].set_xlabel('')
+              plt.suptitle("Distribution", fontsize=14, fontweight='bold')
+              plt.tight_layout()
+              plt.savefig("output/charts/02_histogram.png", dpi=150, bbox_inches='tight')
+              plt.close()
+              chart_count += 1
+
+          # 3. 숫자 컬럼 박스플롯
+          if len(numeric_cols) >= 1:
+              fig, ax = plt.subplots(figsize=(max(6, len(numeric_cols) * 2), 5))
+              sns.boxplot(data=df[numeric_cols], ax=ax, palette='Set2')
+              ax.set_title("Box Plot", fontsize=14, fontweight='bold')
+              plt.tight_layout()
+              plt.savefig("output/charts/03_boxplot.png", dpi=150, bbox_inches='tight')
+              plt.close()
+              chart_count += 1
+
+          # 4. 카테고리 컬럼 막대 그래프
+          if category_cols:
+              for i, col in enumerate(category_cols[:3]):
+                  fig, ax = plt.subplots(figsize=(8, 5))
+                  counts = df[col].value_counts().head(10)
+                  sns.barplot(x=counts.values, y=counts.index, ax=ax, palette='viridis')
+                  ax.set_title(f'{col} - Top 10', fontsize=14, fontweight='bold')
+                  ax.set_xlabel('Count')
+                  plt.tight_layout()
+                  plt.savefig(f"output/charts/04_bar_{col}.png", dpi=150, bbox_inches='tight')
+                  plt.close()
+                  chart_count += 1
+
+          # 5. 숫자 컬럼 상관관계 히트맵
+          if len(numeric_cols) >= 2:
+              fig, ax = plt.subplots(figsize=(8, 6))
+              corr = df[numeric_cols].corr()
+              sns.heatmap(corr, annot=True, cmap='coolwarm', center=0, ax=ax, fmt='.2f')
+              ax.set_title("Correlation Heatmap", fontsize=14, fontweight='bold')
+              plt.tight_layout()
+              plt.savefig("output/charts/05_correlation.png", dpi=150, bbox_inches='tight')
+              plt.close()
+              chart_count += 1
+
+          # 6. 숫자 컬럼 산점도 (상위 2개)
+          if len(numeric_cols) >= 2:
+              fig, ax = plt.subplots(figsize=(8, 6))
+              x_col, y_col = numeric_cols[0], numeric_cols[1]
+              if category_cols:
+                  sns.scatterplot(data=df, x=x_col, y=y_col, hue=category_cols[0], ax=ax, s=80, palette='Set1')
+              else:
+                  sns.scatterplot(data=df, x=x_col, y=y_col, ax=ax, s=80, color='steelblue')
+              ax.set_title(f'{x_col} vs {y_col}', fontsize=14, fontweight='bold')
+              plt.tight_layout()
+              plt.savefig("output/charts/06_scatter.png", dpi=150, bbox_inches='tight')
+              plt.close()
+              chart_count += 1
+
+          # 통계 요약 텍스트 저장
+          with open("output/analysis_report.txt", "w") as f:
+              f.write("=" * 50 + "\n")
+              f.write("  DATA ANALYSIS REPORT\n")
+              f.write("=" * 50 + "\n\n")
+              f.write(f"File: {input_file}\n")
+              f.write(f"Rows: {df.shape[0]}, Columns: {df.shape[1]}\n\n")
+              f.write("--- Column Info ---\n")
+              f.write(f"{df.dtypes.to_string()}\n\n")
+              f.write("--- Basic Stats ---\n")
+              f.write(f"{df.describe().to_string()}\n\n")
+              f.write("--- Missing Values ---\n")
+              f.write(f"{df.isnull().sum().to_string()}\n\n")
+              if len(numeric_cols) >= 2:
+                  f.write("--- Correlation ---\n")
+                  f.write(f"{df[numeric_cols].corr().to_string()}\n")
+
+          # 결과 데이터 저장
           output_file = f"output/result.{output_format}"
           if output_format == "csv":
               df.to_csv(output_file, index=False)
@@ -95,12 +208,14 @@ jobs:
               with open(output_file, "w") as f:
                   f.write(df.to_string())
 
-          print(f"\n✅ 결과 저장: {output_file}")
+          print(f"\n✅ 차트 {chart_count}개 생성 완료!")
+          print(f"✅ 분석 리포트 저장: output/analysis_report.txt")
+          print(f"✅ 결과 데이터 저장: {output_file}")
           PYTHON_SCRIPT
 
       - name: 📤 결과 파일 업로드
         uses: actions/upload-artifact@v4
         with:
-          name: processed-data
+          name: analysis-results
           path: output/
           retention-days: 30
