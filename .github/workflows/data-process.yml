@@ -1,0 +1,106 @@
+name: 📊 데이터 처리
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: '처리할 작업'
+        required: true
+        type: choice
+        options:
+          - csv-변환
+          - json-변환
+          - 데이터-분석
+          - 파일-병합
+      input_file:
+        description: '처리할 파일 경로 (data/ 폴더 기준)'
+        required: false
+        default: 'sample.csv'
+      output_format:
+        description: '출력 형식'
+        required: false
+        type: choice
+        options:
+          - csv
+          - json
+          - txt
+
+jobs:
+  process-data:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 📥 코드 체크아웃
+        uses: actions/checkout@v4
+
+      - name: 🐍 Python 설정
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 📦 패키지 설치
+        run: pip install pandas openpyxl
+
+      - name: 📊 데이터 처리
+        run: |
+          echo "🚀 작업: ${{ github.event.inputs.task }}"
+          echo "📁 입력 파일: ${{ github.event.inputs.input_file }}"
+          echo "📤 출력 형식: ${{ github.event.inputs.output_format }}"
+
+          python3 << 'PYTHON_SCRIPT'
+          import pandas as pd
+          import json
+          import os
+
+          task = "${{ github.event.inputs.task }}"
+          input_file = "data/${{ github.event.inputs.input_file }}"
+          output_format = "${{ github.event.inputs.output_format }}"
+
+          os.makedirs("output", exist_ok=True)
+
+          if not os.path.exists(input_file):
+              print(f"⚠️ {input_file} 파일이 없습니다. 샘플 데이터를 생성합니다.")
+              df = pd.DataFrame({
+                  "이름": ["홍길동", "김철수", "이영희"],
+                  "나이": [25, 30, 28],
+                  "도시": ["서울", "부산", "대구"]
+              })
+              df.to_csv(input_file, index=False)
+              print(f"✅ 샘플 파일 생성: {input_file}")
+
+          # 파일 읽기
+          if input_file.endswith('.csv'):
+              df = pd.read_csv(input_file)
+          elif input_file.endswith('.json'):
+              df = pd.read_json(input_file)
+          elif input_file.endswith('.xlsx'):
+              df = pd.read_excel(input_file)
+          else:
+              df = pd.read_csv(input_file)
+
+          print(f"\n📋 데이터 미리보기:\n{df.head()}")
+          print(f"\n📐 크기: {df.shape[0]}행 x {df.shape[1]}열")
+
+          if task == "데이터-분석":
+              print(f"\n📊 기본 통계:\n{df.describe()}")
+              print(f"\n🔍 데이터 타입:\n{df.dtypes}")
+              print(f"\n❓ 결측값:\n{df.isnull().sum()}")
+
+          # 출력 저장
+          output_file = f"output/result.{output_format}"
+          if output_format == "csv":
+              df.to_csv(output_file, index=False)
+          elif output_format == "json":
+              df.to_json(output_file, orient="records", force_ascii=False, indent=2)
+          elif output_format == "txt":
+              with open(output_file, "w") as f:
+                  f.write(df.to_string())
+
+          print(f"\n✅ 결과 저장: {output_file}")
+          PYTHON_SCRIPT
+
+      - name: 📤 결과 파일 업로드
+        uses: actions/upload-artifact@v4
+        with:
+          name: processed-data
+          path: output/
+          retention-days: 30
